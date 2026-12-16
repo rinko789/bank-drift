@@ -49,8 +49,9 @@ Then run the notebooks in order, each from top to bottom in a fresh kernel:
 | `01_prepare_data.ipynb` | load, check, rebuild dates, assign periods, drop `duration` | `data/processed/bank_with_dates.csv` |
 | `02_explore_time.ipynb` | exploration of the change over time | Figure 1, Tables 1–2 |
 | `03_models.ipynb` | fit and tune logistic regression and random forest at three dates | Table 3, `data/processed/predictions.csv` |
+| `04_evaluate.ipynb` | evaluate every model on the later blocks (ROC-AUC with bootstrap intervals, PR-AUC, predicted vs real rate) | Tables 4–6, Figures 2–3 |
 
-Running time: about three minutes in total, almost all of it in notebook 03 (measured on a 4-core machine). No other resource is needed.
+Running time: about four minutes in total, mostly notebooks 03 and 04 (measured on a 4-core machine). No other resource is needed.
 
 ## Declaration of tools
 
@@ -73,7 +74,8 @@ This section is also reproduced in the appendix of the paper (Requirements 4.5(9
    expanding-window design (training at three dates), which the student chose. Claude wrote
    `src/modelling.py` and `notebooks/03_models.ipynb`; the choice of columns (leaving out the earlier-campaign
    columns at first, then `pdays` and `month`; keeping the economic columns with a version without them)
-   was discussed with and decided by the student.
+   was discussed with and decided by the student. Claude also wrote `notebooks/04_evaluate.ipynb`
+   (scores, bootstrap intervals, Tables 4–6 and Figures 2–3).
 4. **Interpretation text.** Claude drafted the interpretation of the client-mix table (last cell of
    `notebooks/02_explore_time.ipynb`) and the commentary on Figure 1.
 
