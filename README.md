@@ -38,9 +38,14 @@ results/           tables used in the paper (made by the notebooks)
 
 ## How to run
 
+From the root of the repository (the `bank-drift` folder):
+
 ```
 pip install -r requirements.txt
 ```
+
+This also installs the shared code in `src/` as a small package (see `pyproject.toml`), so the notebooks
+can import it whatever folder Jupyter is started from.
 
 Then run the notebooks in order, each from top to bottom in a fresh kernel:
 
@@ -61,7 +66,8 @@ This section is also reproduced in the appendix of the paper (Requirements 4.5(9
 
 1. **Initial version of the repository.** Claude generated the first version of all six project files at the
    student's request: `README.md`, `requirements.txt`, `.gitignore`, `src/data_utils.py`,
-   `notebooks/01_prepare_data.ipynb` and `notebooks/02_explore_time.ipynb`. This includes the data loading,
+   `notebooks/01_prepare_data.ipynb` and `notebooks/02_explore_time.ipynb`. Claude later added `pyproject.toml`
+   and `src/__init__.py`, so that the notebooks also run on Nuvolos, where Jupyter starts in another folder. This includes the data loading,
    the reconstruction of the year of each call, the definition of the four time periods, the removal of
    `duration`, Figure 1 and Tables 1–2.
 2. **Review and corrections (commits authored by "Claude" in the history).** Claude re-ran both notebooks from
