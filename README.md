@@ -56,7 +56,8 @@ Then run the notebooks in order, each from top to bottom in a fresh kernel:
 | `03_models.ipynb` | fit and tune logistic regression and random forest at three dates | Table 3, `data/processed/predictions.csv` |
 | `04_evaluate.ipynb` | evaluate every model on the later blocks (ROC-AUC with bootstrap intervals, PR-AUC, predicted vs real rate) | Tables 4–6, Figures 2–3 |
 
-Running time: about four minutes in total, mostly notebooks 03 and 04 (measured on a 4-core machine). No other resource is needed.
+Running time on the course Nuvolos workspace (1 CU), measured on 16 December 2026: about five minutes in
+total. Notebooks 01 and 02 take a few seconds each, notebook 03 about 4 min 40 s, notebook 04 about 20 s. No other resource is needed.
 
 ## Declaration of tools
 
