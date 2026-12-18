@@ -85,11 +85,11 @@ This section is also reproduced in the appendix of the paper (Requirements 4.5(9
    (scores, bootstrap intervals, Tables 4–6 and Figures 2–3).
 4. **Interpretation text.** Claude drafted the interpretation of the client-mix table (last cell of
    `notebooks/02_explore_time.ipynb`) and the commentary on Figure 1.
-5. **Commentary on the results (notebooks 03 and 04).** At the student's request, Claude drafted the
-   commentary cells on the results: the reading of Tables 4–5 and Figure 3, and the summary for the paper
-   (section 6 of `notebooks/04_evaluate.ipynb`). The reading of Table 3 (`notebooks/03_models.ipynb`) was
-   written by the student from a draft by Claude, then corrected by Claude for language and figures. Each
-   of these cells says so in its first line.
+5. **Commentary on the results (notebooks 03 and 04).** At the student's request, Claude wrote these
+   text cells of `notebooks/04_evaluate.ipynb`: the paragraph "Reading of Table 4", the paragraph
+   "Comparison of Tables 4 and 5", the paragraph "Reading of Figure 3" (end of section 5), and the whole of
+   section 6, "Summary for the paper". The paragraph "Reading of Table 3" in `notebooks/03_models.ipynb`
+   was written by the student from a draft by Claude, then corrected by Claude for language and figures.
 
 The data set is not AI-generated: it is the original UCI file cited above. No code was taken from other
 repositories, forums or students. The student remains responsible for all submitted work (Requirement 5.4).
