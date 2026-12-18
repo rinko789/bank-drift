@@ -1,0 +1,677 @@
+% Research paper, Advanced Data Analytics, HEC Lausanne, autumn 2026.
+% Typeset with the SIAM article class (siamart220329), as required by Requirement 4.4.
+% To compile on Overleaf: open the course SIAM template, upload this file and the
+% three PDF figures from ../figures into a folder named "figures", then compile.
+% Origin: written by Claude (Anthropic) at the student's request; see the appendix.
+\documentclass[onefignum,onetabnum]{siamart220329}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\graphicspath{{../figures/}{figures/}}
+
+\setlength{\tabcolsep}{4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Does a bank marketing model survive the financial crisis?
+  Evaluating telemarketing response models across the 2008--2010 Euribor collapse}
+\author{Omar Jebril Oueslati\thanks{HEC Lausanne, University of Lausanne.
+  Semester project, Advanced Data Analytics, autumn 2026.
+  Code and data: \url{https://github.com/rinko789/bank-drift}.}}
+\headers{Does a bank marketing model survive the crisis?}{O. J. Oueslati}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------------
+\begin{abstract}
+  Banks use response models to decide which clients to call, and such models are usually trained on
+  past campaigns. We ask whether a model trained on the telemarketing calls of a Portuguese bank in
+  2008 still works on its calls of 2009--2010, after the three-month Euribor rate fell from about 5\%
+  to below 1\%, and whether a flexible model (a random forest) loses more than a simple one (a
+  logistic regression). Using the public Bank Marketing data set (41,188 calls, May 2008 to November
+  2010), we rebuild the date of every call, remove the call duration, which is only known after the
+  call, and train both models at three successive dates on every call known at that date. A model
+  frozen at the end of 2008 ranks clients with a ROC-AUC of about 0.61 in spring 2009, then falls to
+  chance level or below, and it predicts a subscription rate of 0--9\% when the real rate is
+  39--52\%. Updating the model restores part of the ranking quality (ROC-AUC 0.70--0.72 on 2010).
+  Contrary to the intuition that flexible models are more fragile, the logistic regression degrades
+  more than the random forest, because it extrapolates the effect of the economic variables far
+  outside the range seen in training.
+\end{abstract}
+
+\begin{keywords}
+  dataset shift, concept drift, bank telemarketing, logistic regression, random forest,
+  out-of-time validation
+\end{keywords}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+A bank that sells a savings product by telephone cannot call every client. It ranks its clients by
+their estimated chance of saying yes and calls the most promising ones first. The estimate comes
+from a model trained on earlier campaigns, and the implicit assumption is that the clients of the
+next campaign behave like those of the last ones.
+
+The financial crisis of 2008 is a natural test of that assumption. Between the end of 2008 and
+mid-2009 the European Central Bank cut its rates sharply, and the three-month Euribor rate, which
+drives the interest paid on term deposits, fell from about 5\% to below 1\%. Over the same period,
+the share of called clients who subscribed to a term deposit at the Portuguese bank studied here
+went from about 5\% to more than 50\%. A model trained in 2008 therefore faces, a few months later,
+an economy it has never seen and clients who answer differently.
+
+This paper measures what happens to such a model. It uses the public Bank Marketing data set
+\cite{moro2014,uci2014}, which records 41,188 calls made between May 2008 and November 2010, and
+compares two standard classifiers taught in the course: a penalised logistic regression and a
+random forest. Instead of the usual random split into training and test sets, which mixes calls
+from all periods and hides any change over time, the models are trained at three successive dates
+and evaluated only on the calls made after each date.
+
+The contributions are modest but concrete. First, the paper shows how to recover the time order of
+the data set, which has no year column, and how to evaluate models out of time on it. Second, it
+quantifies how quickly a pre-crisis model loses its value, both for ranking clients and for
+predicting the share of clients who subscribe. Third, it shows that the more rigid model, not the
+more flexible one, is the most fragile here, and it explains why.
+
+The paper is organised as required by the course. \Cref{sec:question} states the research question
+and reviews the literature, \cref{sec:method} describes the methods, \cref{sec:data} the data and
+their cleaning, \cref{sec:implementation} the implementation, \cref{sec:results} the results and
+\cref{sec:conclusion} concludes. \Cref{sec:declaration} declares the tools used.
+
+% ---------------------------------------------------------------------------
+\section{The research question and the relevant literature}
+\label{sec:question}
+
+\subsection{Research question}
+The project asks two questions.
+\begin{enumerate}
+  \item Does a model trained on the 2008 calls still predict term-deposit subscriptions on the
+    2009--2010 calls, after the Euribor rate collapsed? And how much does updating the model with
+    recent calls help?
+  \item Does a flexible model (random forest) lose more performance than a simple one (logistic
+    regression)?
+\end{enumerate}
+The expected answers are a degradation for the first question (hypothesis H1) and, following a
+common intuition, a larger degradation for the flexible model, which can adapt closely to the
+particular conditions of 2008 (hypothesis H2). Both hypotheses are tested; a negative answer is an
+acceptable outcome.
+
+\subsection{Bank telemarketing}
+The data set was collected by Moro, Cortez and Rita \cite{moro2014}, building on an earlier study by
+the same authors \cite{moro2011}. Working with a larger version of the data from the same bank, they
+compared several classifiers for predicting the success of a call and included social and economic
+context indicators, such as the Euribor rate, among the inputs. Their models were evaluated on the
+most recent contacts, which already recognises that the order of the calls in time matters. The
+public version of the data used here contains the context indicators but no call date beyond the
+month and the day of the week. The documentation of the data set warns that the call duration is
+known only after the call and should be discarded for a realistic predictive model \cite{uci2014};
+this paper follows that advice.
+
+\subsection{Dataset shift and concept drift}
+A classifier learns the joint distribution $P(x,y)$ of the inputs $x$ and the label $y$ in its
+training data. When the distribution of the data it is applied to differs, the situation is called
+\emph{dataset shift} \cite{quionero2009}. Moreno-Torres et al.\ \cite{morenotorres2012} distinguish
+three cases: \emph{covariate shift}, where $P(x)$ changes but $P(y\mid x)$ does not; \emph{prior
+probability shift}, where $P(y)$ changes; and \emph{concept shift}, where the relation $P(y\mid x)$
+itself changes. Under covariate shift alone, reweighting the training data can correct a model
+\cite{shimodaira2000}; under prior shift alone, the predicted probabilities can be adjusted to the
+new base rate \cite{saerens2002}. When the relation itself changes, the model must learn again from
+new data.
+
+The literature on \emph{concept drift} studies the last case in data that arrive over time
+\cite{widmer1996,gama2014,lu2019}. A standard remedy is to retrain the model regularly on recent
+data, either on a sliding window that forgets the oldest observations or on an expanding window
+that keeps everything. In credit scoring and related applications, Hand \cite{hand2006} argues that
+such population drift can wipe out the apparent gains of sophisticated classifiers over simple
+ones, because the extra flexibility is spent on details of the training population that do not
+last. This is the intuition behind hypothesis H2.
+
+\subsection{Out-of-time evaluation}
+When data are ordered in time, a model should be evaluated on observations that come after its
+training data, as in forecasting, where this is called out-of-sample or rolling-origin evaluation
+\cite{tashman2000}. A random split would let the model see calls from the test period during
+training and would overstate its performance on genuinely new calls. This paper uses this logic
+throughout, including when choosing the settings of each model.
+
+% ---------------------------------------------------------------------------
+\section{The methodology applied}
+\label{sec:method}
+
+\subsection{The two classifiers}
+Both models estimate the probability $p(x)=P(y=1\mid x)$ that a client with characteristics $x$
+subscribes.
+
+The \emph{logistic regression} \cite{hastie2009} assumes that the log-odds are linear in the
+inputs, $\log\{p(x)/(1-p(x))\} = \beta_0 + \beta^\top x$, and estimates $\beta$ by maximising the
+log-likelihood minus a penalty $\|\beta\|_2^2/(2C)$. A small $C$ means a strong penalty and smaller
+coefficients. Because the log-odds are linear in $x$, a change in one input far outside its
+training range moves the prediction by an amount proportional to that distance: the model
+\emph{extrapolates}.
+
+The \emph{random forest} \cite{breiman2001} averages the predictions of many classification trees,
+each grown on a bootstrap sample of the training data and choosing, at each split, among a random
+subset of the inputs. Each tree cuts the input space into regions and predicts, in each region, the
+share of subscribers among the training calls that fall into it. The forest is more flexible than
+the logistic regression: it can represent interactions and non-linear effects without being told.
+But it cannot extrapolate. A value below the smallest one seen in training falls into the same
+region as that smallest value, so the prediction stays where it was at the edge of the training
+data. Two settings limit how closely the trees follow the data: the maximum depth of a tree and the
+minimum number of calls in a final region (leaf).
+
+\subsection{Expanding-window design}
+The calls are cut into four time blocks: 2008 (May--December 2008), 2009a (March--May 2009, just
+after the collapse of the rate), 2009b (June--December 2009) and 2010 (March--November 2010). The
+models are trained at three dates, each time on every call known at that date:
+\begin{itemize}
+  \item window A, at the end of 2008, trained on block 2008 and tested on 2009a, 2009b and 2010;
+  \item window B, at the end of May 2009, trained on 2008 and 2009a, tested on 2009b and 2010;
+  \item window C, at the end of 2009, trained on 2008, 2009a and 2009b, tested on 2010.
+\end{itemize}
+Window A answers the first part of question~1: how long does a model trained before the crisis stay
+useful? Comparing windows A, B and C on the same block (2010) answers the second part: how much
+does updating help?
+
+\subsection{Choice of settings without looking ahead}
+The settings ($C$ for the logistic regression; depth and leaf size for the forest) are chosen inside
+each window, without any call from a later block. For each window, every candidate is fitted on the
+earlier part of the window and scored on its most recent months: October--December 2008 for window
+A, March--May 2009 for window B and June--December 2009 for window C. The candidate with the highest
+ROC-AUC on these months is then refitted on the whole window. The candidates are $C\in\{0.01, 0.1,
+1\}$ for the logistic regression, and a depth in $\{6, 12, \text{no limit}\}$ combined with a
+minimum leaf size in $\{10, 50\}$ for the forest (300 trees). The grid is short on purpose, so that
+the project runs in the course workspace.
+
+\subsection{Evaluation}
+Ranking quality is measured by the area under the ROC curve (ROC-AUC) \cite{fawcett2006}. It equals
+the probability that a randomly chosen subscriber receives a higher score than a randomly chosen
+non-subscriber; 0.5 corresponds to a random ranking and 1 to a perfect one. Because it does not
+depend on the share of subscribers, it can be compared across blocks whose subscription rates differ
+by a factor of four. Its uncertainty is shown by a 95\% percentile bootstrap interval
+\cite{efron1993}: the calls of the test block are resampled with replacement 500 times and the
+interval holds the middle 95\% of the resulting values.
+
+Two further measures complete the picture. The area under the precision--recall curve (PR-AUC,
+computed as average precision) focuses on the subscribers and is recommended for unbalanced data
+\cite{saito2015}; a random ranking gets a PR-AUC equal to the share of subscribers, so we report it
+also as a ratio to that share. Finally, the \emph{level} of the predictions is checked by comparing
+the mean predicted probability with the real subscription rate of each block. A model can rank
+clients well and still predict the wrong share of subscribers, which matters if the bank uses the
+predictions to plan the size of a campaign.
+
+\subsection{Robustness check}
+The five economic columns carry most of the change of context. To see whether the conclusions
+depend on how the models use them, every model is also fitted on a second feature set without these
+columns.
+
+% ---------------------------------------------------------------------------
+\section{The data set: its source, and how it was cleaned}
+\label{sec:data}
+
+\subsection{Source and licence}
+The data are the file \code{bank-additional-full.csv} of the Bank Marketing data set, from the UCI
+Machine Learning Repository \cite{uci2014}, released under the Creative Commons Attribution 4.0
+licence. Each of the 41,188 rows is one call of a direct marketing campaign of a Portuguese bank
+between May 2008 and November 2010. The target \code{y} records whether the client subscribed to a
+term deposit (4,640 yes, 11.3\%). The 20 inputs describe the client (age, job, marital status,
+education, credit default, housing loan, personal loan), the call (contact type, month, day of the
+week, duration), the contact history (number of contacts in this campaign, days since and number
+of contacts in earlier campaigns, outcome of the previous campaign), and five monthly or quarterly
+indicators of the economic context: the employment variation rate, the consumer price index, the
+consumer confidence index, the three-month Euribor rate and the number of employees.
+
+\subsection{Checks}
+The file has no empty cells. Six categorical columns use the label \code{unknown} for a missing
+value; the largest share is in the credit-default column (8,597 calls). These labels are kept as a
+category of their own, because whether a client declares a default may itself be informative. Twelve
+rows are exact copies of another row. The data contain no client identifier, so it is impossible to
+tell whether they are recording errors or different calls with identical answers; as they represent
+0.03\% of the data, they are kept.
+
+\subsection{Rebuilding the dates}
+The file gives the month and the day of the week of each call, but not the year. Its documentation
+states that the rows are ordered by date from May 2008 to November 2010. A new year therefore
+starts each time the month number decreases from one row to the next (for example from December to
+March). This rule yields 27,690 calls in 2008, 11,440 in 2009 and 2,058 in 2010, and the
+reconstruction is checked in two ways: the resulting year-month labels increase monotonically
+through the file, and the Euribor rate of each month follows its known path (close to 5\% in
+mid-2008, falling from the end of 2008 and below 1\% from mid-2009). Some months contain no call at
+all (September 2008, January--February 2009 and January--February 2010) and some very few (67
+calls in October 2008, 10 in December 2008).
+
+\subsection{Removing leakage}
+The duration of the call is known only once the call is over, when the outcome is also known, and
+it is strongly related to it. It cannot be used to decide whom to call, so it is removed before any
+analysis. Two more columns are left out of the models. The \code{pdays} column (days since the last
+contact) uses the code 999 for clients never contacted before, which would distort a numeric scale;
+its information is carried by the number of previous contacts and the outcome of the previous
+campaign. The \code{month} column is left out because each window only contains some months and the
+later blocks contain months never seen in training, so the month mostly identifies the period
+rather than a seasonal effect. The models thus use 12 inputs without the economic columns and 17
+with them.
+
+\subsection{How much the context changes}
+\Cref{fig:context,tab:periods,tab:mix} describe four exploratory periods. They match the time blocks
+of \cref{sec:method}: the training and validation periods together form block 2008, test~1 is block
+2009a, and test~2 joins blocks 2009b and 2010.
+
+\begin{figure}[tbhp]
+  \centering\small
+  \includegraphics[width=\linewidth]{fig1_context_over_time.pdf}
+  \caption{Monthly three-month Euribor rate (top) and share of called clients who subscribe
+    (bottom). Shaded bands: the four exploratory periods. Hollow points: months with fewer than
+    100 calls, whose rate is noisy. The lines break at months with no calls. The rate collapses
+    between the end of 2008 and mid-2009 while the subscription rate rises from about 5\% to
+    about 50\%.}
+  \label{fig:context}
+\end{figure}
+
+\begin{table}[tbhp]
+  \caption{The four exploratory periods: number of calls, subscription rate, range of the Euribor
+    rate and share of clients contacted in an earlier campaign.}
+  \label{tab:periods}
+  \centering\small
+  \begin{tabular}{llrrcr}
+    \toprule
+    Period & Months & Calls & Subscribe & Euribor (\%) & Contacted before \\
+    \midrule
+    train      & May--Aug 2008      & 23,997 & 4.6\%  & 4.86--4.97 & 0.0\%  \\
+    validation & Oct--Dec 2008      & 3,693  & 6.3\%  & 3.05--5.05 & 19.9\% \\
+    test 1     & Mar--May 2009      & 8,534  & 12.8\% & 1.24--1.81 & 30.0\% \\
+    test 2     & Jun 2009--Nov 2010 & 4,964  & 44.5\% & 0.63--1.29 & 46.9\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The data show the three forms of dataset shift at once. The inputs change (covariate shift): every call after the end of 2008 has a Euribor rate below anything
+seen in mid-2008. Moreover, inside the training period the economic context barely moves: the
+Euribor stays between 4.86\% and 4.97\%, and the other four economic columns take only two to four
+distinct values. A model fitted on these months has almost no variation from which to learn the
+effect of the economy, yet these are the columns that change the most afterwards. The base rate
+changes (prior shift): the subscription rate is about ten times higher in test~2 than in training.
+The clients who are called also change (\cref{tab:mix}): no training client had been contacted in an
+earlier campaign, against 47\% in test~2; the share of calls to a mobile phone jumps from 45\% to
+86--93\%; and students and retired clients, who subscribe more often, grow from 4\% to 22\% of the
+calls in test~2. Finally, some relations between the inputs and the outcome change (concept shift):
+in mid-2008 calls to a mobile phone succeed more often than calls to a landline, while in late 2008
+the reverse is true. \Cref{sec:results} shows that models fitted on mid-2008 rank the clients of late
+2008 worse than chance.
+
+\begin{table}[tbhp]
+  \caption{Mix of the clients called in each exploratory period.}
+  \label{tab:mix}
+  \centering\small
+  \begin{tabular}{lrrrr}
+    \toprule
+    Period & Mean age & Mobile phone & Students \& retired & Contacts this campaign \\
+    \midrule
+    train      & 40.1 & 44.7\% & 3.7\%  & 2.94 \\
+    validation & 40.7 & 88.1\% & 2.5\%  & 1.89 \\
+    test 1     & 38.1 & 92.6\% & 5.7\%  & 2.24 \\
+    test 2     & 42.4 & 85.9\% & 22.5\% & 1.83 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\section{The implementation}
+\label{sec:implementation}
+
+The analysis is written in Python 3.12 with pandas, NumPy, scikit-learn \cite{pedregosa2011} and
+matplotlib, and it is organised as four Jupyter notebooks, one per stage, that run in numeric order:
+\begin{enumerate}
+  \item \code{01\_prepare\_data} reads and checks the raw file, rebuilds the dates, assigns the
+    periods, removes the duration and saves a processed file;
+  \item \code{02\_explore\_time} produces \cref{fig:context} and \cref{tab:periods,tab:mix};
+  \item \code{03\_models} chooses the settings of the 12 models (2 classifiers $\times$ 3 windows
+    $\times$ 2 feature sets) among 54 candidates, fits them and saves their predicted probabilities
+    for every later call (82,080 predictions);
+  \item \code{04\_evaluate} computes the scores and bootstrap intervals and produces
+    \cref{tab:auc,tab:auc-nomacro,tab:level} and \cref{fig:auc,fig:level}.
+\end{enumerate}
+Every figure and table in this paper is produced by these notebooks. Code used by more than one
+notebook lives in two modules: \code{src/data\_utils.py} (paths, loading, date reconstruction,
+periods) and \code{src/modelling.py} (time blocks, windows, feature lists, candidate settings and
+model pipelines). Defining the blocks and windows in one place guarantees that the fitting and the
+evaluation notebooks use exactly the same split.
+
+Each model is a scikit-learn pipeline. Categorical inputs are one-hot encoded, with categories never
+seen in training encoded as zeros; numeric inputs are standardised with the mean and standard
+deviation of the training window. Wrapping these steps in the pipeline ensures they are learned on
+the training calls only. The logistic regression uses the L2 penalty (\code{LogisticRegression},
+up to 2,000 iterations); the forest uses \code{RandomForestClassifier} with 300 trees and the default
+number of inputs tried at each split. A fixed random seed (42) is used for the forest and the
+bootstrap, so every run gives the same numbers.
+
+The repository is public. Its README lists the packages (\code{requirements.txt}), which also install
+the \code{src} folder as a small package so that the notebooks find it whatever folder Jupyter
+starts in. The whole analysis runs in about five minutes on the course Nuvolos workspace (one compute
+unit); fitting the 54 candidates and 12 final models in notebook~03 takes most of it. The results
+obtained on Nuvolos were identical to those obtained on a separate machine.
+
+% ---------------------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Chosen settings}
+\Cref{tab:settings} shows the setting chosen for each model and its score on the tuning months. In
+window A every chosen setting scores below 0.5: models fitted on May--August 2008 rank the clients
+of October--December 2008 slightly worse than chance. Part of the reason is that some relations
+already change at the end of 2008; for example, calls to a landline do better than calls to a
+mobile phone in late 2008, the reverse of mid-2008. The choice of settings in window A is therefore
+close to arbitrary, and the best candidate is kept only to apply the same rule in every window. In
+windows B and C, the tuning scores lie between 0.58 and 0.63: once calls from 2009 are included,
+the models find some signal. The logistic regression chooses a strong penalty in the early windows
+and a weaker one in window C, consistent with more usable signal later on.
+
+\begin{table}[tbhp]
+  \caption{Settings chosen in each window and their ROC-AUC on the tuning months. LR: logistic
+    regression; RF: random forest (depth / minimum leaf size; ``none'' means no depth limit).}
+  \label{tab:settings}
+  \centering\small
+  \begin{tabular}{llcccc}
+    \toprule
+    Window & Feature set & LR: $C$ & LR: score & RF: setting & RF: score \\
+    \midrule
+    A (end 2008) & with economy    & 0.01 & 0.486 & 12 / 10   & 0.425 \\
+                 & without economy & 0.01 & 0.442 & none / 10 & 0.413 \\
+    B (May 2009) & with economy    & 0.1  & 0.632 & 12 / 10   & 0.608 \\
+                 & without economy & 0.1  & 0.583 & 6 / 10    & 0.611 \\
+    C (end 2009) & with economy    & 1    & 0.606 & none / 10 & 0.598 \\
+                 & without economy & 0.1  & 0.608 & 6 / 50    & 0.599 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Does the pre-crisis model still rank clients well?}
+\Cref{tab:auc} and \cref{fig:auc} give the ROC-AUC of the main models on each later block. The first
+row of each classifier is the model frozen at the end of 2008. Just after the collapse of the rate
+(2009a) both classifiers reach about 0.61, a weak but real signal. From mid-2009 on, they fall to
+chance level. The random forest scores 0.50 on 2009b and 0.51 on 2010, with intervals that include
+0.5. The logistic regression does worse than chance, 0.45 and 0.47, with intervals entirely below
+0.5: it ranks clients slightly in the wrong order. Hypothesis H1 is clearly supported.
+
+\begin{table}[tbhp]
+  \caption{ROC-AUC on each test block, with 95\% bootstrap intervals, for the models with the
+    economic columns. Rows: training window. Empty cells: blocks already in the training data.}
+  \label{tab:auc}
+  \centering\small
+  \begin{tabular}{llccc}
+    \toprule
+    Model & Window & 2009a & 2009b & 2010 \\
+    \midrule
+    Logistic regression & A (end 2008) & 0.61 [0.59--0.63] & 0.45 [0.43--0.47] & 0.47 [0.44--0.49] \\
+                        & B (May 2009) &                   & 0.60 [0.58--0.63] & 0.63 [0.61--0.65] \\
+                        & C (end 2009) &                   &                   & 0.72 [0.69--0.74] \\
+    \midrule
+    Random forest       & A (end 2008) & 0.61 [0.59--0.63] & 0.50 [0.48--0.52] & 0.51 [0.48--0.53] \\
+                        & B (May 2009) &                   & 0.60 [0.58--0.62] & 0.67 [0.64--0.69] \\
+                        & C (end 2009) &                   &                   & 0.70 [0.68--0.72] \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[tbhp]
+  \centering\small
+  \includegraphics[width=\linewidth]{fig2_roc_auc_over_time.pdf}
+  \caption{ROC-AUC over time for the logistic regression (left) and the random forest (right).
+    Each line follows a model trained at one date over the later blocks; bars are 95\% bootstrap
+    intervals; the dotted line at 0.5 is chance. The model trained at the end of 2008 falls to
+    chance after spring 2009, while models trained later score higher on the same blocks.}
+  \label{fig:auc}
+\end{figure}
+
+\subsection{How much does updating help?}
+The 2010 column of \cref{tab:auc} compares three models of the same classifier on the same calls.
+For the logistic regression, the ROC-AUC rises from 0.47 (window A) to 0.63 (window B) and 0.72
+(window C); for the random forest, from 0.51 to 0.67 and 0.70. The intervals of windows A and C do
+not overlap, so the gain is not a product of sampling noise. Updating the model is therefore what
+keeps it useful. Even the best score, 0.72, remains modest: without the call duration, the client
+and context variables carry only a weak signal about who will subscribe.
+
+\subsection{Robustness: models without the economic columns}
+\Cref{tab:auc-nomacro} repeats \cref{tab:auc} without the five economic columns. The main conclusions
+hold: the frozen models remain weak after mid-2009 (0.47--0.58), and the updated models are clearly
+better on 2010 (0.68--0.69). In windows B and C the two classifiers then score almost the same, and
+the frozen logistic regression no longer predicts an absurd level: its mean prediction is about
+4--5\%, instead of 0--0.2\% with the economic columns (\cref{tab:level} below), which confirms that its collapse comes from the
+economic columns. The economic columns help in two cases: the frozen logistic regression on 2009a
+(0.61 against 0.56) and the most recent logistic regression on 2010 (0.72 against 0.68). They hurt in
+two others: the frozen random forest on 2010 (0.51 against 0.58) and the window B logistic
+regression on 2010 (0.63 against 0.69, with non-overlapping intervals). The economic variables are
+thus useful once the training data cover the new economic regime, as in window C, but mislead a
+model that must predict for values it has never seen.
+
+\begin{table}[tbhp]
+  \caption{ROC-AUC on each test block, with 95\% bootstrap intervals, for the models without the
+    five economic columns (robustness check).}
+  \label{tab:auc-nomacro}
+  \centering\small
+  \begin{tabular}{llccc}
+    \toprule
+    Model & Window & 2009a & 2009b & 2010 \\
+    \midrule
+    Logistic regression & A (end 2008) & 0.56 [0.55--0.58] & 0.47 [0.45--0.49] & 0.48 [0.45--0.50] \\
+                        & B (May 2009) &                   & 0.61 [0.59--0.63] & 0.69 [0.67--0.71] \\
+                        & C (end 2009) &                   &                   & 0.68 [0.66--0.71] \\
+    \midrule
+    Random forest       & A (end 2008) & 0.57 [0.55--0.59] & 0.54 [0.51--0.56] & 0.58 [0.56--0.60] \\
+                        & B (May 2009) &                   & 0.60 [0.57--0.61] & 0.69 [0.67--0.71] \\
+                        & C (end 2009) &                   &                   & 0.68 [0.66--0.70] \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Does the model predict the right share of subscribers?}
+\Cref{fig:level} and \cref{tab:level} turn from ranking to level. The real subscription rate rises
+from 13\% in 2009a to 39\% in 2009b and 52\% in 2010. The frozen logistic regression moves in the
+opposite direction: it predicts 0.2\% on 2009a and 2009b and almost 0\% on 2010. The frozen random
+forest also underestimates, but stays flat between 5\% and 9\%, close to the 2008 rate. The updated
+models are closer to reality but still too low: on 2010, the window C models predict 34\% (logistic
+regression) and 32\% (random forest), against 52\%. The PR-AUC tells the same story as the ROC-AUC:
+for the frozen models on 2009b and 2010 it is between 0.96 and 0.99 times the share of subscribers,
+which is what a random ranking would achieve, while the window C models reach about 1.38 times that
+share.
+
+\begin{figure}[tbhp]
+  \centering\small
+  \includegraphics[width=0.8\linewidth]{fig3_predicted_vs_real_rate.pdf}
+  \caption{Mean predicted probability of the models trained at the end of 2008, against the real
+    subscription rate of each later block. Both models underestimate the rate; the logistic
+    regression even predicts a falling rate when the real one rises.}
+  \label{fig:level}
+\end{figure}
+
+\begin{table}[tbhp]
+  \caption{Real subscription rate, mean predicted probability and PR-AUC (also as a ratio to the
+    real rate, which is the PR-AUC of a random ranking), models with the economic columns.}
+  \label{tab:level}
+  \centering\small
+  \begin{tabular}{llrrrr}
+    \toprule
+    Model, window & Block & Real rate & Predicted & PR-AUC & Ratio \\
+    \midrule
+    LR, A & 2009a & 12.8\% & 0.2\%  & 0.225 & 1.76 \\
+    LR, A & 2009b & 39.1\% & 0.2\%  & 0.377 & 0.96 \\
+    LR, A & 2010  & 52.1\% & 0.0\%  & 0.512 & 0.98 \\
+    LR, B & 2009b & 39.1\% & 7.8\%  & 0.513 & 1.31 \\
+    LR, B & 2010  & 52.1\% & 30.8\% & 0.629 & 1.21 \\
+    LR, C & 2010  & 52.1\% & 34.4\% & 0.719 & 1.38 \\
+    \midrule
+    RF, A & 2009a & 12.8\% & 5.5\%  & 0.187 & 1.46 \\
+    RF, A & 2009b & 39.1\% & 7.5\%  & 0.388 & 0.99 \\
+    RF, A & 2010  & 52.1\% & 8.7\%  & 0.516 & 0.99 \\
+    RF, B & 2009b & 39.1\% & 21.0\% & 0.506 & 1.29 \\
+    RF, B & 2010  & 52.1\% & 18.9\% & 0.669 & 1.28 \\
+    RF, C & 2010  & 52.1\% & 32.4\% & 0.722 & 1.38 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Does the flexible model lose more?}
+It does not. Just after the collapse (2009a) the two frozen models rank clients equally well (0.61);
+from mid-2009 on, the frozen random forest is better (0.50--0.51 against 0.45--0.47,
+\cref{tab:auc}), and its predicted level is less wrong on every block (\cref{tab:level}).
+Hypothesis H2 is rejected. The mechanism is the extrapolation described in \cref{sec:method}. In the
+2008 window the Euribor never went below 3.05\%, and 87\% of the calls had a rate of 4.8\% or more;
+every later call has a rate between 0.63\% and 1.81\%. Measured with the mean (4.82\%) and standard
+deviation (0.28 points) of the 2008 window, which is the scale on which the standardised inputs
+enter the model, the lowest 2010 rate lies about 15 standard deviations below the mean. The logistic
+regression applies its linear 2008 effect over that whole distance, and the log-odds, hence the
+predictions, are pushed to an extreme. The random forest treats a rate of 0.7\% like the lowest 2008
+rate it has seen, so its predictions stay near the 2008 level: wrong, but bounded.
+
+\subsection{Limits}
+Several limits qualify these results. The signal is weak overall: once the call duration is
+removed, the best ROC-AUC is 0.72, so the differences between models are differences between weak
+predictors. The 2010 block is small (2,058 calls), which is why bootstrap intervals are reported.
+The settings of window A were chosen on tuning scores below 0.5, so they are close to arbitrary,
+although the conclusions are the same for both classifiers and both feature sets. The dates are
+reconstructed from the order of the rows, which relies on the documentation of the data set; the
+Euribor path supports the reconstruction but cannot prove it call by call. Finally, the study covers
+one bank, one product and one crisis, and the grid of settings is deliberately small; other
+classifiers, other windows (for instance a sliding window that forgets 2008) or a correction of the
+predicted level for the new base rate \cite{saerens2002} were not tried.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+This project asked whether a bank telemarketing model trained before the 2008--2010 collapse of the
+Euribor rate still works afterwards, and whether a flexible model suffers more than a simple one.
+On the public Bank Marketing data, with the call duration removed and every model evaluated only on
+later calls, the answer to the first question is no. A model frozen at the end of 2008 keeps a weak
+ranking ability for a few months, then falls to chance level or below, and from mid-2009 on it predicts a
+share of subscribers that is far too low, by a factor of five or more. Retraining it on recent calls restores
+part of its value: on 2010, the ROC-AUC rises from about 0.5 to about 0.7.
+
+The answer to the second question goes against the usual intuition. The logistic regression, the
+simpler model, degrades the most, because its linear form extends the 2008 effect of the economic
+variables to values about 15 standard deviations away from anything it has seen. The random forest,
+unable to extrapolate, stays wrong but bounded. In this setting, rigidity in the form of a linear
+trend is a greater danger than flexibility.
+
+Two practical lessons follow for a bank. First, a response model should be evaluated out of time
+and updated regularly, especially when the economic context moves. Second, variables that barely
+vary in the training data, such as the Euribor rate in mid-2008, deserve particular care: a model
+cannot learn their effect from them, yet they may dominate its predictions when they change. Further
+work could compare sliding and expanding windows, test a correction of the predicted level for the
+new base rate, and check these findings on other banks or other crises.
+
+% ---------------------------------------------------------------------------
+\appendix
+\section{Declaration of tools used}
+\label{sec:declaration}
+
+This appendix meets Requirements 4.5(9), 5.2 and 6.6. The same declaration appears in the README
+of the repository.
+
+\paragraph{Claude (Anthropic)} A generative AI assistant, used through claude.ai and Claude Code.
+\begin{enumerate}
+  \item \emph{Initial version of the repository.} At the student's request, Claude generated the
+    first version of the project files: \code{README.md}, \code{requirements.txt}, \code{.gitignore},
+    \code{src/data\_utils.py} and the notebooks \code{01\_prepare\_data} and
+    \code{02\_explore\_time} (data loading, reconstruction of the dates, periods, removal of the
+    duration, \cref{fig:context} and \cref{tab:periods,tab:mix}). It later added
+    \code{pyproject.toml} and \code{src/\_\_init\_\_.py} so that the notebooks also run on Nuvolos.
+  \item \emph{Review and corrections.} Claude re-ran the notebooks from a fresh copy of the
+    repository and corrected their text and Figure~1.
+  \item \emph{Modelling and evaluation.} After a first version showed that a model trained on 2008
+    performs at chance level, Claude proposed the expanding-window design, which the student chose.
+    Claude wrote \code{src/modelling.py} and the notebooks \code{03\_models} and \code{04\_evaluate}.
+    The choice of input columns (leaving out \code{pdays} and \code{month}, keeping the economic
+    columns with a version without them) was discussed with and decided by the student.
+  \item \emph{Commentary in the notebooks.} Claude drafted the interpretation cells of the notebooks.
+    The reading of Table~3 in notebook~03 was written by the student from a draft by Claude, then
+    corrected by Claude.
+  \item \emph{This paper.} At the student's request, Claude wrote the text of this paper, including
+    the literature review and the LaTeX tables, from the results of the notebooks. The research
+    question and the data were chosen by the student in the approved proposal.
+\end{enumerate}
+
+\paragraph{Other tools} The paper uses the SIAM article class provided by the course template on
+Overleaf. The analysis uses the published libraries pandas, NumPy, scikit-learn, matplotlib and
+Jupyter, as intended. No code was taken from other repositories, forums or students.
+
+The data set is not AI-generated: it is the original UCI file \cite{uci2014}. The student remains
+responsible for all submitted work (Requirement 5.4).
+
+% ---------------------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{breiman2001}
+{\sc L.~Breiman}, {\em Random forests}, Machine Learning, 45 (2001), pp.~5--32.
+
+\bibitem{efron1993}
+{\sc B.~Efron and R.~J. Tibshirani}, {\em An Introduction to the Bootstrap}, Chapman \& Hall, New
+York, 1993.
+
+\bibitem{fawcett2006}
+{\sc T.~Fawcett}, {\em An introduction to {ROC} analysis}, Pattern Recognition Letters, 27 (2006),
+pp.~861--874.
+
+\bibitem{gama2014}
+{\sc J.~Gama, I.~\v{Z}liobait\.{e}, A.~Bifet, M.~Pechenizkiy, and A.~Bouchachia}, {\em A survey on
+concept drift adaptation}, ACM Computing Surveys, 46 (2014), article 44.
+
+\bibitem{hand2006}
+{\sc D.~J. Hand}, {\em Classifier technology and the illusion of progress}, Statistical Science, 21
+(2006), pp.~1--14.
+
+\bibitem{hastie2009}
+{\sc T.~Hastie, R.~Tibshirani, and J.~Friedman}, {\em The Elements of Statistical Learning},
+Springer, New York, 2nd~ed., 2009.
+
+\bibitem{lu2019}
+{\sc J.~Lu, A.~Liu, F.~Dong, F.~Gu, J.~Gama, and G.~Zhang}, {\em Learning under concept drift: A
+review}, IEEE Transactions on Knowledge and Data Engineering, 31 (2019), pp.~2346--2363.
+
+\bibitem{morenotorres2012}
+{\sc J.~G. Moreno-Torres, T.~Raeder, R.~Alaiz-Rodr\'{\i}guez, N.~V. Chawla, and F.~Herrera}, {\em A
+unifying view on dataset shift in classification}, Pattern Recognition, 45 (2012), pp.~521--530.
+
+\bibitem{moro2014}
+{\sc S.~Moro, P.~Cortez, and P.~Rita}, {\em A data-driven approach to predict the success of bank
+telemarketing}, Decision Support Systems, 62 (2014), pp.~22--31.
+
+\bibitem{moro2011}
+{\sc S.~Moro, R.~Laureano, and P.~Cortez}, {\em Using data mining for bank direct marketing: An
+application of the {CRISP-DM} methodology}, in Proceedings of the European Simulation and
+Modelling Conference (ESM'2011), Guimar\~{a}es, Portugal, 2011, pp.~117--121.
+
+\bibitem{uci2014}
+{\sc S.~Moro, P.~Rita, and P.~Cortez}, {\em Bank Marketing}, UCI Machine Learning Repository, 2014,
+\url{https://doi.org/10.24432/C5K306}. Licence CC BY 4.0.
+
+\bibitem{pedregosa2011}
+{\sc F.~Pedregosa et~al.}, {\em Scikit-learn: Machine learning in {P}ython}, Journal of Machine
+Learning Research, 12 (2011), pp.~2825--2830.
+
+\bibitem{quionero2009}
+{\sc J.~Qui\~{n}onero-Candela, M.~Sugiyama, A.~Schwaighofer, and N.~D. Lawrence}, eds., {\em Dataset
+Shift in Machine Learning}, MIT Press, Cambridge, MA, 2009.
+
+\bibitem{saerens2002}
+{\sc M.~Saerens, P.~Latinne, and C.~Decaestecker}, {\em Adjusting the outputs of a classifier to new
+a priori probabilities: A simple procedure}, Neural Computation, 14 (2002), pp.~21--41.
+
+\bibitem{saito2015}
+{\sc T.~Saito and M.~Rehmsmeier}, {\em The precision-recall plot is more informative than the ROC
+plot when evaluating binary classifiers on imbalanced datasets}, PLoS ONE, 10 (2015), e0118432.
+
+\bibitem{shimodaira2000}
+{\sc H.~Shimodaira}, {\em Improving predictive inference under covariate shift by weighting the
+log-likelihood function}, Journal of Statistical Planning and Inference, 90 (2000), pp.~227--244.
+
+\bibitem{tashman2000}
+{\sc L.~J. Tashman}, {\em Out-of-sample tests of forecasting accuracy: An analysis and review},
+International Journal of Forecasting, 16 (2000), pp.~437--450.
+
+\bibitem{widmer1996}
+{\sc G.~Widmer and M.~Kubat}, {\em Learning in the presence of concept drift and hidden contexts},
+Machine Learning, 23 (1996), pp.~69--101.
+
+\end{thebibliography}
+
+\end{document}

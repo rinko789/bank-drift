@@ -1,0 +1,12 @@
+# LaTeX build files (the PDF is copied to ../paper.pdf)
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+main.pdf
+log.txt
+# SIAM class file: comes with the Overleaf template, not part of this project
+siamart220329.cls

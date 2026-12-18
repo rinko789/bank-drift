@@ -34,7 +34,15 @@ src/data_utils.py  shared code: loading, date reconstruction, period boundaries
 src/modelling.py   shared code: time blocks, training windows, features, model definitions
 figures/           figures used in the paper (made by the notebooks)
 results/           tables used in the paper (made by the notebooks)
+paper/main.tex     LaTeX source of the paper (SIAM article class)
+paper.pdf          the research paper
 ```
+
+## The paper
+
+`paper.pdf` is the research paper. Its source is `paper/main.tex`. To rebuild it, open the course SIAM
+template on Overleaf, upload `main.tex` and the three PDF files of `figures/` into a folder named
+`figures`, and compile. Every figure and table in the paper is produced by the notebooks.
 
 ## How to run
 
@@ -90,6 +98,12 @@ This section is also reproduced in the appendix of the paper (Requirements 4.5(9
    "Comparison of Tables 4 and 5", the paragraph "Reading of Figure 3" (end of section 5), and the whole of
    section 6, "Summary for the paper". The paragraph "Reading of Table 3" in `notebooks/03_models.ipynb`
    was written by the student from a draft by Claude, then corrected by Claude for language and figures.
+6. **The paper (`paper.pdf`, `paper/main.tex`).** At the student's request, Claude wrote the text of the
+   paper, including the literature review and the LaTeX tables, from the results of the notebooks, and
+   compiled it with the SIAM article class of the course template. For this, Claude also added to
+   `notebooks/04_evaluate.ipynb` a cell that computes how far the later Euribor values lie from the 2008
+   values, which the paper cites. The research question and the data were chosen by the student in the
+   approved proposal.
 
 The data set is not AI-generated: it is the original UCI file cited above. No code was taken from other
 repositories, forums or students. The student remains responsible for all submitted work (Requirement 5.4).
